@@ -1,5 +1,6 @@
 // Standalone Apps Script project. Set AJA_EMAIL_TOKEN in Script properties.
 const ALERT_CHANNELS = ['Ligação', 'Mensagem', 'WhatsApp', 'Instagram', 'Facebook', 'Site', 'Aplicativo'];
+const ALERT_SUBJECT = 'AjaModular — avisos de atendimento';
 
 function doPost(e) {
   try {
@@ -30,16 +31,56 @@ function doPost(e) {
       }
 
       const time = Utilities.formatDate(now, zone, 'HH:mm');
-      const subject = test ? 'AjaModular — teste de aviso' : 'AjaModular — novo atendimento';
       const body = test ? 'Este é um teste dos avisos por e-mail do AjaModular.' :
         'Novo atendimento atribuído às ' + time + '. Canal: ' + data.channel + '.';
-      MailApp.sendEmail(email, subject, body);
+      sendAlertInThread_(props, email, now, body);
       usage.ids.push(data.requestId);
       if (test) usage.tests++;
       props.setProperty('AJA_EMAIL_USAGE', JSON.stringify(usage));
       return emailResult_(true);
     } finally { lock.releaseLock(); }
   } catch { return emailResult_(false, 'service'); }
+}
+
+function sendAlertInThread_(props, email, now, body) {
+  const recipientKey = Utilities.base64EncodeWebSafe(
+    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, email.toLowerCase(), Utilities.Charset.UTF_8)
+  );
+  const property = 'AJA_EMAIL_THREAD_' + recipientKey;
+  const prior = JSON.parse(props.getProperty(property) || '{}');
+  const windowMs = 7 * 24 * 60 * 60 * 1000;
+  const reuse = prior.threadId && prior.count < 99 && +now - prior.lastSent < windowMs;
+  const headers = [
+    'To: ' + email,
+    'Subject: =?UTF-8?B?' + Utilities.base64Encode(ALERT_SUBJECT, Utilities.Charset.UTF_8) + '?=',
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64'
+  ];
+  const message = {};
+  if (reuse) {
+    let root;
+    try {
+      root = Gmail.Users.Messages.get('me', prior.rootId, {format:'metadata', metadataHeaders:['Message-ID']});
+    } catch (error) {
+      if (!/404|not found/i.test(String(error.message))) throw error;
+    }
+    const reference = root?.payload?.headers?.find(header => header.name.toLowerCase() === 'message-id')?.value;
+    if (reference && /^<[^<>\s]+>$/.test(reference)) {
+      message.threadId = prior.threadId;
+      headers.push('In-Reply-To: ' + reference, 'References: ' + reference);
+    }
+  }
+  const encodedBody = Utilities.base64Encode(body, Utilities.Charset.UTF_8).match(/.{1,76}/g).join('\r\n');
+  message.raw = Utilities.base64EncodeWebSafe(headers.join('\r\n') + '\r\n\r\n' + encodedBody, Utilities.Charset.UTF_8);
+  const sent = Gmail.Users.Messages.send(message, 'me');
+  const continued = Boolean(message.threadId && sent.threadId === prior.threadId);
+  props.setProperty(property, JSON.stringify({
+    rootId:continued ? prior.rootId : sent.id,
+    threadId:sent.threadId,
+    count:continued ? prior.count + 1 : 1,
+    lastSent:+now
+  }));
 }
 
 function emailResult_(ok, code) {
