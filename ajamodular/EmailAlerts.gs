@@ -4,11 +4,11 @@ const ALERT_CHANNELS = ['Ligação', 'Mensagem', 'WhatsApp', 'Instagram', 'Faceb
 function doPost(e) {
   try {
     const raw = e?.postData?.contents || '';
-    if (!raw || raw.length > 1500) return emailResult_(false, 'invalid');
+    if (!raw || raw.length > 20000) return emailResult_(false, 'invalid');
     const data = JSON.parse(raw);
     const props = PropertiesService.getScriptProperties();
     const token = props.getProperty('AJA_EMAIL_TOKEN');
-    if (!token || token.length < 32 || token !== data.token) return emailResult_(false, 'auth');
+    if (!token || token !== data.token) return emailResult_(false, 'auth');
     const email = String(data.email || '').trim();
     const test = data.kind === 'test';
     const validEmail = /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
