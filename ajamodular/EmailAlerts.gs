@@ -31,15 +31,29 @@ function doPost(e) {
       }
 
       const time = Utilities.formatDate(now, zone, 'HH:mm');
-      const body = test ? 'Este é um teste dos avisos por e-mail do AjaModular.' :
+      const message = test ? 'Este é um teste dos avisos por e-mail do AjaModular.' :
         'Novo atendimento atribuído às ' + time + '. Canal: ' + data.channel + '.';
+      const body = message + alertContactLines_(data.contact);
       sendAlertInThread_(props, email, now, body);
       usage.ids.push(data.requestId);
       if (test) usage.tests++;
       props.setProperty('AJA_EMAIL_USAGE', JSON.stringify(usage));
       return emailResult_(true);
     } finally { lock.releaseLock(); }
-  } catch { return emailResult_(false, 'service'); }
+  } catch (error) {
+    const reason = String(error?.message || '');
+    const code = /permission|scope|authoriz|access denied|insufficient/i.test(reason) ? 'gmail_permission' :
+      /disabled|has not been used|not enabled/i.test(reason) ? 'gmail_disabled' : 'service';
+    console.error('AjaModular email failure: ' + code + ' (' + (error?.name || 'Error') + ')');
+    return emailResult_(false, code);
+  }
+}
+
+function alertContactLines_(contact) {
+  if (!contact || typeof contact !== 'object') return '';
+  const name = typeof contact.name === 'string' ? contact.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) : '';
+  const number = typeof contact.number === 'string' && /^\+?\d{8,15}$/.test(contact.number) ? contact.number : '';
+  return (name ? '\nNome: ' + name : '') + (number ? '\nTelefone: ' + number : '');
 }
 
 function sendAlertInThread_(props, email, now, body) {
@@ -50,7 +64,9 @@ function sendAlertInThread_(props, email, now, body) {
   const prior = JSON.parse(props.getProperty(property) || '{}');
   const windowMs = 7 * 24 * 60 * 60 * 1000;
   const reuse = prior.threadId && prior.count < 99 && +now - prior.lastSent < windowMs;
+  const sender = gmailSender_();
   const headers = [
+    'From: ' + sender,
     'To: ' + email,
     'Subject: =?UTF-8?B?' + Utilities.base64Encode(ALERT_SUBJECT, Utilities.Charset.UTF_8) + '?=',
     'MIME-Version: 1.0',
@@ -81,6 +97,24 @@ function sendAlertInThread_(props, email, now, body) {
     count:continued ? prior.count + 1 : 1,
     lastSent:+now
   }));
+}
+
+function gmailSender_() {
+  const address = Gmail.Users.getProfile('me').emailAddress;
+  if (!address || /[\r\n]/.test(address)) throw new Error('Invalid Gmail profile.');
+  return address;
+}
+
+function verificarServicoEmail() {
+  ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, [
+    'https://www.googleapis.com/auth/gmail.send',
+    'https://www.googleapis.com/auth/gmail.metadata',
+    'https://www.googleapis.com/auth/script.send_mail'
+  ]);
+  const connected = Boolean(gmailSender_());
+  const quota = MailApp.getRemainingDailyQuota();
+  console.log('Permissão de envio Gmail: confirmada.');
+  console.log('Gmail conectado: ' + connected + '. Cota de e-mail disponível: ' + (quota > 0) + '.');
 }
 
 function emailResult_(ok, code) {
