@@ -70,5 +70,5 @@ function createCallbackFunctions({CONFIG, document, interactionElementVisible, s
 }
 
 const ticket = new URL(document.currentScript.src).searchParams.get('ticket');
-window.__AJA_ACCEPT_CALLBACK_UPDATE__?.(ticket, "1.6.137", createCallbackFunctions);
+window.__AJA_ACCEPT_CALLBACK_UPDATE__?.(ticket, "1.6.138", createCallbackFunctions);
 })();
